@@ -322,18 +322,15 @@ describe('npm pack produces a tarball that runs', () => {
         else resolve(out);
       });
     });
-    /* `--json` is supposed to make stdout nothing but JSON, and usually does.
-       Some npm versions still print a line of their own alongside it, so find
-       the array rather than assuming it starts at the first character — and if
-       there is no array at all, fail with what npm actually said instead of a
-       bare SyntaxError. */
-    const packedJson = (() => {
-      const open = packed.indexOf('[');
-      const close = packed.lastIndexOf(']');
-      if (open === -1 || close < open) throw new Error(`npm pack --json printed no JSON array:\n${packed}`);
-      return JSON.parse(packed.slice(open, close + 1));
-    })();
-    tarball = path.join(packDir, packedJson[0].filename);
+    /* The tarball is found where it was written, not read out of stdout.
+       `--json` was supposed to make stdout nothing but JSON; some npm versions
+       printed a line beside it, and npm 12 (Node 27) prints text after the
+       array that itself contains a `]`, so slicing first-`[`-to-last-`]` handed
+       JSON.parse trailing junk and cancelled this whole suite. packDir is this
+       run's own empty folder, so exactly one .tgz in it is the one just packed. */
+    const tgz = fs.readdirSync(packDir).filter((name) => name.endsWith('.tgz'));
+    if (tgz.length !== 1) throw new Error(`npm pack should leave exactly one tarball in ${packDir}, found ${JSON.stringify(tgz)}; it printed:\n${packed}`);
+    tarball = path.join(packDir, tgz[0]);
 
     /* These two shell out to `tar`, which is safe on all three platforms but
        not for the reason it looks. Windows 10 and Server 2019 onwards ship
