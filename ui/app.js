@@ -39,6 +39,8 @@ import { renderSearch } from './views/search.js';
 import { renderAsk } from './views/ask.js';
 import { renderSettings, forgetOutcomes } from './views/settings.js';
 import { renderOnboarding } from './views/onboarding.js';
+import { renderNotFound, NOT_FOUND_TITLE, NOT_FOUND_HEADING_ID } from './views/not-found.js';
+import { pageTitle } from './lib/title.js';
 
 // Search carries no count. Every other number in the rail is a claim about work
 // that is waiting; "how many things could you find" is not one, and a badge
@@ -81,12 +83,19 @@ function showOnboarding(r = route) {
   return r.view === 'welcome' || (setupActive && !onboardingDone()) || needsOnboarding();
 }
 
+/* An address that names no view is 'missing', the not-found view, not Now:
+   showing Now for a link that did not work hid that it did not (TT-4072). The
+   server hands its page to an unknown path too, so a path other than the
+   board's own is missing whatever hash it carries. No hash at all is still Now. */
 function parseHash() {
+  const path = window.location.pathname || '/';
+  if (path !== '/' && path !== '/index.html') return { view: 'missing', sub: null, connectionId: null };
   const raw = (window.location.hash || '#/now').replace(/^#\/?/, '');
   const [view, sub, target] = raw.split('/');
   if (view === 'welcome') return { view: 'welcome', sub: null };
-  const known = VIEWS.find((v) => v.id === view);
-  return { view: known ? known.id : 'now', sub: sub || null,
+  const known = VIEWS.find((v) => v.id === (view || 'now'));
+  if (!known) return { view: 'missing', sub: null, connectionId: null };
+  return { view: known.id, sub: sub || null,
     connectionId: view === 'settings' ? parseConnectionTarget(target) : null };
 }
 
@@ -449,6 +458,22 @@ function noTokenScreen() {
 
 /* ------------------------------------------------------------------- render */
 
+/** The window title names what is on screen (TT-4071). The whole-page screens
+ *  (no key, loading, fatal) are not a place in the app, so they are just Zelos. */
+function screenTitle() {
+  if (!hasToken() || state.phase === 'boot' || (state.phase === 'down' && state.fatal)) return pageTitle(null);
+  if (showOnboarding()) return pageTitle('Set up');
+  if (route.view === 'missing') return pageTitle(NOT_FOUND_TITLE);
+  return pageTitle((VIEWS.find((v) => v.id === route.view) || VIEWS[0]).label);
+}
+
+/** Focus the not-found heading, so what is heard first is what went wrong. */
+function focusNotFound() {
+  const heading = main?.querySelector(`[id="${NOT_FOUND_HEADING_ID}"]`);
+  if (heading) focusQuietly(heading);
+  return Boolean(heading);
+}
+
 function renderKey() {
   return [
     route.view,
@@ -473,6 +498,8 @@ function currentView() {
     rerender: () => render({ force: true }),
   };
   if (showOnboarding()) return renderOnboarding(ctx);
+  // Draws its own visible h1, like Settings.
+  if (route.view === 'missing') return renderNotFound();
   const view = VIEWS.find((v) => v.id === route.view) || VIEWS[0];
   const node = view.render(ctx);
   /* Every view gets a level-one heading: its name, for a screen reader's
@@ -677,6 +704,9 @@ function render({ force = false } = {}) {
   }
   renderQueued = false;
   lastRenderKey = key;
+  // Everything the title depends on is in the render key, so it is set here
+  // and nowhere else: a key that did not change is a title that did not either.
+  document.title = screenTitle();
 
   if (!hasToken()) {
     replace(root, noTokenScreen());
@@ -748,6 +778,7 @@ function render({ force = false } = {}) {
     main = el('main', { class: 'main', id: 'main', tabindex: '-1' });
     chromeWrap = el('div', { class: 'chrome' });
     layout = 'chrome';
+    shownView = null;
     replace(root, el('div', { class: 'shell' }, [
       el('a', {
         class: 'skip-link', href: '#main', text: 'Skip to content',
@@ -770,6 +801,12 @@ function render({ force = false } = {}) {
   replace(main, currentView());
   paintChrome();
   paintToast();
+  // Arriving on the not-found view, by any road — a first load at an unknown
+  // path included, which onRoute never sees — puts focus on its heading. Only
+  // on arrival: a board refresh while it is up must not pull focus off the rail.
+  const arrivedMissing = route.view === 'missing' && shownView !== 'missing';
+  shownView = route.view;
+  if (arrivedMissing) focusNotFound();
   const connectionKey = route.view === 'settings' && route.connectionId ? `${route.sub}/${route.connectionId}` : null;
   if (connectionKey && connectionKey !== focusedConnection) focusConnectionTarget();
   focusedConnection = connectionKey;
@@ -919,6 +956,8 @@ function refocusSelectedTab() {
 }
 
 let focusedConnection = null;
+/** The view last drawn into the chrome skeleton, for focusNotFound's arrival rule. */
+let shownView = null;
 function focusConnectionTarget() {
   if (route.view !== 'settings' || !route.connectionId) return false;
   const target = main?.querySelector('[data-connection-target]');
@@ -952,7 +991,10 @@ function onRoute() {
     // refresh, a settings save) deliberately do NOT pass through here, so they
     // never yank the scroll position out from under the reader.
     window.scrollTo(0, 0);
-    if (main) focusQuietly(main);
+    if (main && !focusNotFound()) focusQuietly(main);
+  } else if (route.view === 'missing') {
+    // One unknown address to another: the view was rebuilt under the reader.
+    focusNotFound();
   } else if (beforeSub !== route.sub) {
     refocusSelectedTab();
   }

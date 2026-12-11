@@ -509,7 +509,24 @@ function resolveStatic(pathname, roots) {
   return real;
 }
 
-function serveStatic(req, res, file) {
+/**
+ * Is this request a page load, rather than a script, stylesheet or image the
+ * page asked for? Only a page load gets the app's own not-found view (TT-4072):
+ * a missing /app.css answered with HTML would be a stylesheet that is a web
+ * page, which is a worse bug than the one being fixed.
+ */
+function wantsPage(req) {
+  return /\btext\/html\b/.test(req.headers.accept || '');
+}
+
+/**
+ * serveStatic's `status` is for the one caller that is not a hit: an unknown
+ * page, answered with the board's index.html under a 404. The page reads the
+ * address and shows its not-found view inside the app's frame, with a way back,
+ * where this used to be the bare text "Not found". It is still a 404, so it
+ * gets no ETag and no 304 — a page that does not exist is never "unchanged".
+ */
+function serveStatic(req, res, file, { status = 200 } = {}) {
   let stat;
   try {
     stat = fs.statSync(file);
@@ -527,19 +544,19 @@ function serveStatic(req, res, file) {
   const headers = {
     ...SECURITY_HEADERS,
     'Content-Type': contentTypeFor(file),
-    ETag: etag,
+    ...(status === 200 ? { ETag: etag } : {}),
     // Revalidate every time: a rebuilt UI must never be served from cache.
-    'Cache-Control': 'no-cache',
+    'Cache-Control': status === 200 ? 'no-cache' : 'no-store',
   };
 
-  if (req.headers['if-none-match'] === etag) {
+  if (status === 200 && req.headers['if-none-match'] === etag) {
     res.writeHead(304, headers);
     res.end();
     return;
   }
 
   headers['Content-Length'] = stat.size;
-  res.writeHead(200, headers);
+  res.writeHead(status, headers);
   if (req.method === 'HEAD') {
     res.end();
     return;
@@ -3582,7 +3599,9 @@ export function createServer({
       }
       const file = resolveStatic(url.pathname, roots);
       if (!file) {
-        sendText(res, 404, 'Not found');
+        const page = wantsPage(req) ? resolveStatic('/', roots) : null;
+        if (page) serveStatic(req, res, page, { status: 404 });
+        else sendText(res, 404, 'Not found');
         return;
       }
       serveStatic(req, res, file);
