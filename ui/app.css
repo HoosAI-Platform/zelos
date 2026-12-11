@@ -441,6 +441,9 @@ textarea.input, .draft-body, .ask-field, .capture-field {
   min-width: 0;
 }
 .main:focus { outline: none; }
+/* The not-found heading takes focus from script only (tabindex -1), as <main>
+   does; it is not a control, so it gets no control's ring. */
+.view-missing .empty-title:focus { outline: none; }
 
 .view { max-width: 52rem; margin: 0 auto; display: grid; gap: var(--gap); align-content: start; }
 .view-calendar { max-width: 96rem; }

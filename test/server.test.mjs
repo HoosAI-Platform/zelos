@@ -443,6 +443,30 @@ test('path traversal fails in every encoding', async (t) => {
   }
 });
 
+test('an unknown page gets the board under a 404, so the app can say so (TT-4072)', async (t) => {
+  const ctx = await startServer(t);
+  // A page load: what a browser or the desktop window sends for an address.
+  const page = await call(ctx, 'GET', '/no-such-page', { headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
+  assert.equal(page.status, 404, 'a page that does not exist is still a 404');
+  assert.match(page.headers.get('content-type'), /text\/html/);
+  assert.match(page.text, /<title>board<\/title>/, 'the body is the board, which draws its own not-found view');
+  assert.equal(page.headers.get('etag'), null, 'a 404 must not be revalidated into a 304');
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+
+  const head = await call(ctx, 'HEAD', '/old/bookmark', { headers: { Accept: 'text/html' } });
+  assert.equal(head.status, 404);
+  assert.equal(head.text, '');
+
+  // Anything that is not a page load keeps the plain 404: a missing stylesheet
+  // or script answered with HTML would be a worse bug than a bare message.
+  const css = await call(ctx, 'GET', '/missing.css', { headers: { Accept: 'text/css,*/*;q=0.1' } });
+  assert.equal(css.status, 404);
+  assert.match(css.headers.get('content-type'), /text\/plain/);
+  const bare = await call(ctx, 'GET', '/no-such-page');
+  assert.equal(bare.status, 404);
+  assert.doesNotMatch(bare.text, /<title>/);
+});
+
 test('a directory is not listed', async (t) => {
   const ctx = await startServer(t);
   const res = await call(ctx, 'GET', '/sub');
